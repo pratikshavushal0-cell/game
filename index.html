@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Forest Dash — 3D Endless Runner</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#9ac6d6;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+  #game{display:block;width:100%;height:100%;touch-action:none}
+  #hud{position:fixed;top:16px;left:16px;display:flex;gap:10px;z-index:2;color:#fff;font-weight:800;text-shadow:0 2px 5px #19301d}
+  .pill{background:#102b25b8;border:1px solid #ffffff55;border-radius:14px;padding:10px 14px;backdrop-filter:blur(6px)}
+  #help{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#102b25b8;color:white;padding:9px 14px;border-radius:14px;font-size:13px;text-align:center;white-space:nowrap;z-index:2}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#061b1a66;z-index:3}
+  #panel{width:min(90vw,420px);padding:28px;border-radius:24px;background:#f7f3e8;text-align:center;box-shadow:0 18px 60px #10231e88;color:#20332b}
+  h1{margin:0 0 8px;font-size:34px} #panel p{line-height:1.5;color:#52645b}
+  button{border:0;border-radius:14px;background:#e77d35;color:white;font-weight:800;font-size:17px;padding:13px 24px;cursor:pointer;box-shadow:0 4px 0 #a94c21}
+  button:active{transform:translateY(2px);box-shadow:0 2px 0 #a94c21}
+  .small{font-size:12px;color:#718078;margin-top:14px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div class="pill" id="distance">DISTANCE 00000</div><div class="pill" id="coins">🪙 0</div></div>
+<div id="help">← → / A D to move · SPACE / ↑ to jump · Swipe on mobile</div>
+<div id="overlay"><div id="panel">
+  <h1>🦊 Forest Dash</h1>
+  <p>Run through the forest, dodge obstacles and collect golden coins. How far can you go?</p>
+  <button id="start">START RUN</button>
+  <div class="small">Free browser game · Works on desktop and mobile</div>
+</div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const canvas=document.querySelector('#game');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9bc8d9);
+scene.fog=new THREE.Fog(0x9bc8d9,28,95);
+const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.1,150);
+camera.position.set(0,6.8,11.8); camera.lookAt(0,1,-5);
+scene.add(new THREE.HemisphereLight(0xe5f4ff,0x52613b,2.0));
+const sun=new THREE.DirectionalLight(0xfff0d5,2.2);
+sun.position.set(-7,13,7); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.left=-18;sun.shadow.camera.right=18;sun.shadow.camera.top=22;sun.shadow.camera.bottom=-22;
+scene.add(sun);
+const mat=(color,rough=.85,metal=0)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});
+const groundMat=mat(0x344d35), pathMat=mat(0x777665), lineMat=mat(0xe4d5a6);
+const foxOrange=mat(0xc66b32), foxLight=mat(0xf0c28c), dark=mat(0x33241d), eyeMat=mat(0x15120f,.3);
+const coinMat=mat(0xffc928,.25,.65);
+function box(parent,w,h,d,material,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function sphere(parent,rx,ry,rz,material,x,y,z){const m=new THREE.Mesh(new THREE.SphereGeometry(1,18,14),material);m.scale.set(rx,ry,rz);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m}
+function cone(parent,r,h,material,x,y,z){const m=new THREE.Mesh(new THREE.ConeGeometry(r,h,8),material);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m}
+
+// Ground and lane markings
+box(scene,80,.5,125,groundMat,0,-.42,-38);
+box(scene,8,.08,120,pathMat,0,-.12,-38);
+for(const x of [-1.32,1.32]) for(let z=16;z>-96;z-=7) box(scene,.045,.025,2.8,lineMat,x,-.06,z);
+// Forest trees, shrubs and distant hills
+const trees=[];
+function makeTree(x,z,s=1){
+ const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(s);scene.add(g);
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.17,.25,2.5,8),mat(0x62452d));trunk.position.y=1.2;trunk.castShadow=true;g.add(trunk);
+ const greens=[0x315b39,0x3e7040,0x527c45];
+ for(let i=0;i<3;i++){const crown=new THREE.Mesh(new THREE.ConeGeometry(1.25-i*.18,2.4,9),mat(greens[(Math.random()*greens.length)|0]));crown.position.y=2.8+i*.72;crown.castShadow=true;g.add(crown)}
+ trees.push(g);
+}
+for(let side of [-1,1]) for(let i=0;i<28;i++) makeTree(side*(6+Math.random()*5),-95+i*4.2,.75+Math.random()*.65);
+
+// Fox character
+const fox=new THREE.Group();scene.add(fox);fox.position.set(0,0,3);
+const body=sphere(fox,.52,.62,.75,foxOrange,0,1.0,0);
+sphere(fox,.45,.44,.43,foxOrange,0,1.78,-.28);
+sphere(fox,.31,.23,.24,foxLight,0,1.61,-.66);
+for(const x of [-.29,.29]){
+ const ear=cone(fox,.19,.55,foxOrange,x,2.22,-.25);ear.rotation.z=x<0?.18:-.18;
+ sphere(fox,.055,.065,.045,eyeMat,x*.75,1.89,-.66);
+}
+sphere(fox,.075,.055,.055,dark,0,1.62,-.88);
+const tail=sphere(fox,.25,.25,.65,foxLight,0,1.1,.78);tail.rotation.x=-.35;
+const legs=[];
+for(const x of [-.29,.29])for(const z of [-.38,.38]){
+ const leg=box(fox,.19,.48,.2,foxOrange,x,.42,z);legs.push(leg);
+}
+let lane=1, jumping=false,jumpV=0,runTime=0,score=0,coinCount=0,speed=15,spawnT=0,active=false,ended=false;
+const moving=[];
+function addObstacle(laneIndex,z){
+ const group=new THREE.Group();group.position.set((laneIndex-1)*2.5,0,z);
+ const wood=mat(Math.random()<.5?0x805132:0x687174);
+ box(group,1.15,1.15,.9,wood,0,.58,0);
+ // small accent stripe
+ box(group,1.18,.12,.94,mat(0xc69a5c),0,.78,-.02);
+ scene.add(group);moving.push({obj:group,type:'obstacle',lane:laneIndex});
+}
+function addCoin(laneIndex,z){
+ const g=new THREE.Group();g.position.set((laneIndex-1)*2.5,1.25,z);
+ const c=new THREE.Mesh(new THREE.TorusGeometry(.31,.09,10,22),coinMat);c.castShadow=true;g.add(c);
+ scene.add(g);moving.push({obj:g,type:'coin',lane:laneIndex});
+}
+function spawnRow(){
+ const blocked=Math.floor(Math.random()*3);addObstacle(blocked,-48);
+ for(let l=0;l<3;l++)if(l!==blocked&&Math.random()<.88)addCoin(l,-50-Math.random()*3);
+}
+function setLane(n){lane=Math.max(0,Math.min(2,lane+n))}
+function jump(){if(!jumping){jumping=true;jumpV=9.4}}
+function start(){document.querySelector('#overlay').style.display='none';active=true;ended=false;score=0;coinCount=0;speed=15;lane=1;fox.position.set(0,0,3);for(const o of moving)scene.remove(o.obj);moving.length=0;spawnRow()}
+function gameOver(){active=false;ended=true;document.querySelector('#panel').innerHTML=`<h1>Run over!</h1><p>You travelled <b>${Math.floor(score)} m</b> and collected <b>${coinCount}</b> coins.</p><button id="again">RUN AGAIN</button><div class="small">Keep going — your next best run is waiting.</div>`;document.querySelector('#overlay').style.display='flex';document.querySelector('#again').onclick=start}
+document.querySelector('#start').onclick=start;
+window.addEventListener('keydown',e=>{if(!active)return;if(['ArrowLeft','KeyA'].includes(e.code))setLane(-1);if(['ArrowRight','KeyD'].includes(e.code))setLane(1);if(['Space','ArrowUp','KeyW'].includes(e.code)){e.preventDefault();jump()}});
+let touch=null;
+canvas.addEventListener('pointerdown',e=>touch={x:e.clientX,y:e.clientY});
+canvas.addEventListener('pointerup',e=>{if(!touch||!active)return;const dx=e.clientX-touch.x,dy=e.clientY-touch.y;if(Math.max(Math.abs(dx),Math.abs(dy))>25){if(Math.abs(dx)>Math.abs(dy))setLane(dx>0?1:-1);else if(dy<0)jump()}touch=null});
+function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
+addEventListener('resize',resize);
+const clock=new THREE.Clock();
+function animate(){
+ requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.04);
+ if(active){
+  score+=dt*speed*.55;speed=Math.min(28,15+score*.012);spawnT+=dt;
+  if(spawnT>Math.max(.72,1.5-score*.0008)){spawnT=0;spawnRow()}
+  fox.position.x=THREE.MathUtils.lerp(fox.position.x,(lane-1)*2.5,Math.min(1,dt*12));
+  runTime+=dt*speed;
+  if(jumping){jumpV-=22*dt;fox.position.y+=jumpV*dt;if(fox.position.y<=0){fox.position.y=0;jumping=false;jumpV=0}}
+  fox.rotation.z=THREE.MathUtils.lerp(fox.rotation.z,(lane-1)*-.045,.1);
+  body.position.y=1+Math.sin(runTime*1.1)*.035;
+  legs.forEach((leg,i)=>leg.rotation.x=Math.sin(runTime*.8+(i%2)*Math.PI)*.48);
+  tail.rotation.x=-.35+Math.sin(runTime*.35)*.18;
+  for(const t of trees){t.position.z+=speed*dt;if(t.position.z>18)t.position.z-=117.6}
+  for(let i=moving.length-1;i>=0;i--){
+   const o=moving[i];o.obj.position.z+=speed*dt;
+   if(o.type==='coin')o.obj.rotation.y+=dt*3.5;
+   if(o.obj.position.z>2.4&&o.obj.position.z<4.1&&o.lane===lane){
+    if(o.type==='coin'){coinCount++;scene.remove(o.obj);moving.splice(i,1);continue}
+    if(fox.position.y<.95){gameOver();break}
+   }
+   if(o.obj.position.z>12){scene.remove(o.obj);moving.splice(i,1)}
+  }
+  document.querySelector('#distance').textContent='DISTANCE '+String(Math.floor(score)).padStart(5,'0');
+  document.querySelector('#coins').textContent='🪙 '+coinCount;
+ }
+ renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
